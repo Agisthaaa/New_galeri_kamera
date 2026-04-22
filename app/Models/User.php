@@ -60,9 +60,6 @@ class User extends Authenticatable
     // MEMBER CODE MANAGEMENT
     // ========================================
 
-    /**
-     * Generate unique member code
-     */
     public static function generateMemberCode($level = 'bronze')
     {
         $prefix = strtoupper(substr($level, 0, 3)); // BRO, SIL, PLA
@@ -80,31 +77,34 @@ class User extends Authenticatable
     // ========================================
 
     /**
-     * Update member level based on completed orders
+     * Level naik berdasarkan total transaksi selesai:
+     * - Bronze  : 0   – 100  transaksi → diskon 10%
+     * - Silver  : 101 – 200  transaksi → diskon 20%
+     * - Platinum: 200+       transaksi → diskon 30%
      */
-   public function updateMemberLevel()
-{
-    $completedOrders = $this->orders()->where('status', 'completed')->count();
+    public function updateMemberLevel()
+    {
+        $completedOrders = $this->orders()->where('status', 'completed')->count();
 
-    $this->total_completed_orders = $completedOrders;
+        $this->total_completed_orders = $completedOrders;
 
-    $oldLevel = $this->member_level;
+        $oldLevel = $this->member_level;
 
-    if ($completedOrders >= 200) {
-        $this->member_level = 'platinum';
-    } elseif ($completedOrders >= 100) {
-        $this->member_level = 'silver';
-    } else {
-        $this->member_level = 'bronze';
+        if ($completedOrders >= 200) {
+            $this->member_level = 'platinum';
+        } elseif ($completedOrders >= 101) {
+            $this->member_level = 'silver';
+        } else {
+            // 0 - 100
+            $this->member_level = 'bronze';
+        }
+
+        if ($oldLevel != $this->member_level) {
+            $this->member_code = self::generateMemberCode($this->member_level);
+        }
+
+        $this->save();
     }
-
-    // Generate new member code if level changed
-    if ($oldLevel != $this->member_level) {
-        $this->member_code = self::generateMemberCode($this->member_level);
-    }
-
-    $this->save();
-}
 
     /**
      * Get member level info
@@ -113,52 +113,53 @@ class User extends Authenticatable
     {
         $levels = [
             'bronze' => [
-                'name' => 'Bronze',
-                'icon' => 'fas fa-medal',
-                'color' => '#CD7F32',
-                'bg_color' => '#FEF3C7',
+                'name'       => 'Bronze',
+                'icon'       => 'fas fa-medal',
+                'color'      => '#CD7F32',
+                'bg_color'   => '#FEF3C7',
                 'text_color' => '#92400E',
                 'min_orders' => 0,
-                'max_orders' => 99,
-                'benefits' => [
+                'max_orders' => 100,
+                'benefits'   => [
                     'Akses katalog lengkap',
                     'Dukungan pelanggan standar',
-                ]
+                    'Diskon 10% setiap transaksi',
+                ],
             ],
             'silver' => [
-                'name' => 'Silver',
-                'icon' => 'fas fa-trophy',
-                'color' => '#C0C0C0',
-                'bg_color' => '#E5E7EB',
+                'name'       => 'Silver',
+                'icon'       => 'fas fa-trophy',
+                'color'      => '#C0C0C0',
+                'bg_color'   => '#E5E7EB',
                 'text_color' => '#374151',
-                'min_orders' => 100,
+                'min_orders' => 101,
                 'max_orders' => 199,
-                'benefits' => [
+                'benefits'   => [
                     'Semua benefit Bronze',
-                    'Diskon 5% untuk setiap transaksi',
+                    'Diskon 20% setiap transaksi',
                     'Prioritas booking',
                     'Dukungan pelanggan prioritas',
-                ]
+                ],
             ],
             'platinum' => [
-                'name' => 'Platinum',
-                'icon' => 'fas fa-crown',
-                'color' => '#E5E4E2',
-                'bg_color' => '#EDE9FE',
+                'name'       => 'Platinum',
+                'icon'       => 'fas fa-crown',
+                'color'      => '#E5E4E2',
+                'bg_color'   => '#EDE9FE',
                 'text_color' => '#5B21B6',
                 'min_orders' => 200,
                 'max_orders' => null,
-                'benefits' => [
+                'benefits'   => [
                     'Semua benefit Silver',
-                    'Diskon 10% untuk setiap transaksi',
+                    'Diskon 30% setiap transaksi',
                     'Akses early bird produk baru',
                     'Free upgrade alat (jika tersedia)',
                     'Dukungan pelanggan VIP 24/7',
-                ]
+                ],
             ],
         ];
 
-        return $levels[$this->member_level];
+        return $levels[$this->member_level] ?? $levels['bronze'];
     }
 
     /**
@@ -168,51 +169,53 @@ class User extends Authenticatable
     {
         $current = $this->total_completed_orders;
 
-        if ($this->member_level == 'bronze') {
-            $target = 100;
-            $progress = $target > 0 ? ($current / $target) * 100 : 0;
+        if ($this->member_level === 'bronze') {
+            $target   = 101;
+            $progress = ($current / $target) * 100;
             return [
-                'current' => $current,
-                'target' => $target,
-                'remaining' => max(0, $target - $current),
+                'current'    => $current,
+                'target'     => $target,
+                'remaining'  => max(0, $target - $current),
                 'percentage' => min(100, $progress),
-                'next_level' => 'Silver'
+                'next_level' => 'Silver',
             ];
-        } elseif ($this->member_level == 'silver') {
-            $target = 200;
-            $progress = $target > 0 ? ($current / $target) * 100 : 0;
+        } elseif ($this->member_level === 'silver') {
+            $target   = 200;
+            $progress = ($current / $target) * 100;
             return [
-                'current' => $current,
-                'target' => $target,
-                'remaining' => max(0, $target - $current),
+                'current'    => $current,
+                'target'     => $target,
+                'remaining'  => max(0, $target - $current),
                 'percentage' => min(100, $progress),
-                'next_level' => 'Platinum'
+                'next_level' => 'Platinum',
             ];
         } else {
-            // Platinum - sudah max level
             return [
-                'current' => $current,
-                'target' => null,
-                'remaining' => 0,
+                'current'    => $current,
+                'target'     => null,
+                'remaining'  => 0,
                 'percentage' => 100,
-                'next_level' => null
+                'next_level' => null,
             ];
         }
     }
 
     // ========================================
-    // DISCOUNT CALCULATION (FUTURE FEATURE)
+    // DISCOUNT CALCULATION
     // ========================================
 
     /**
-     * Get discount percentage based on member level
+     * Diskon berdasarkan level:
+     * Bronze   (0-100 transaksi)  → 10%
+     * Silver   (101-199)          → 20%
+     * Platinum (200+)             → 30%
      */
     public function getDiscountPercentage()
     {
         $discounts = [
-            'bronze' => 0,
-            'silver' => 5,
-            'platinum' => 10,
+            'bronze'   => 10,
+            'silver'   => 20,
+            'platinum' => 30,
         ];
 
         return $discounts[$this->member_level] ?? 0;
@@ -224,14 +227,14 @@ class User extends Authenticatable
     public function calculateDiscountedPrice($originalPrice)
     {
         $discountPercentage = $this->getDiscountPercentage();
-        $discountAmount = ($originalPrice * $discountPercentage) / 100;
-        $finalPrice = $originalPrice - $discountAmount;
+        $discountAmount     = ($originalPrice * $discountPercentage) / 100;
+        $finalPrice         = $originalPrice - $discountAmount;
 
         return [
-            'original_price' => $originalPrice,
+            'original_price'      => $originalPrice,
             'discount_percentage' => $discountPercentage,
-            'discount_amount' => $discountAmount,
-            'final_price' => $finalPrice,
+            'discount_amount'     => $discountAmount,
+            'final_price'         => $finalPrice,
         ];
     }
 }

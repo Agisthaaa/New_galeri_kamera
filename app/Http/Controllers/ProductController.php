@@ -13,9 +13,12 @@ class ProductController extends Controller
     {
         $query = Product::with('category')->where('is_available', true);
 
-        // Filter berdasarkan kategori
+        // Filter berdasarkan kategori (FIX: cari ID via slug)
         if ($request->has('category') && $request->category) {
-            $query->where('category_id', $request->category);
+            $category = Category::where('slug', $request->category)->first();
+            if ($category) {
+                $query->where('category_id', $category->id);
+            }
         }
 
         // Filter berdasarkan search
@@ -53,14 +56,12 @@ class ProductController extends Controller
     {
         $product = Product::with('category')->where('slug', $slug)->firstOrFail();
 
-        // Ambil produk terkait (kategori sama, exclude produk ini)
         $relatedProducts = Product::where('category_id', $product->category_id)
             ->where('id', '!=', $product->id)
             ->where('is_available', true)
             ->take(4)
             ->get();
 
-        // Ambil data booking untuk kalender (30 hari ke depan)
         $bookings = $this->getProductBookings($product->id, 30);
 
         return view('products.show', compact('product', 'relatedProducts', 'bookings'));
@@ -90,10 +91,8 @@ class ProductController extends Controller
         $startDate = now()->startOfDay();
         $endDate = now()->addDays($days)->endOfDay();
 
-        // Ambil semua order items untuk produk ini dalam range waktu
         $orderItems = \App\Models\OrderItem::where('product_id', $productId)
             ->whereHas('order', function($query) {
-                // Hanya order yang confirmed, processing, atau completed
                 $query->whereIn('status', ['confirmed', 'processing', 'completed']);
             })
             ->where(function($query) use ($startDate, $endDate) {
@@ -107,13 +106,11 @@ class ProductController extends Controller
             ->with('order')
             ->get();
 
-        // Format untuk kalender
         $bookings = [];
         foreach ($orderItems as $item) {
             $start = \Carbon\Carbon::parse($item->rental_start);
             $end = \Carbon\Carbon::parse($item->rental_end);
 
-            // Loop setiap hari dari rental_start sampai rental_end
             $current = $start->copy()->startOfDay();
             $endDay = $end->copy()->startOfDay();
 
@@ -158,7 +155,6 @@ class ProductController extends Controller
             $product = Product::findOrFail($request->product_id);
             $date = \Carbon\Carbon::parse($request->date)->startOfDay();
 
-            // Cek booking di tanggal tersebut
             $bookedQuantity = \App\Models\OrderItem::where('product_id', $product->id)
                 ->whereHas('order', function($query) {
                     $query->whereIn('status', ['confirmed', 'processing', 'completed']);

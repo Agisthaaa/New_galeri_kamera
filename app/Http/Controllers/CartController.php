@@ -19,7 +19,17 @@ class CartController extends Controller
         $cartItems = $this->getCartItems();
         $total = $cartItems->sum('subtotal');
 
-        return view('cart.index', compact('cartItems', 'total'));
+        // Ambil diskon dari session Laravel jika ada
+        $memberDiscount    = Session::get('member_discount', 0);
+        $memberCode        = Session::get('member_code', '');
+        $discountAmount    = $total * ($memberDiscount / 100);
+        $totalAfterDiscount = $total - $discountAmount;
+
+        return view('cart.index', compact(
+            'cartItems', 'total',
+            'memberDiscount', 'memberCode',
+            'discountAmount', 'totalAfterDiscount'
+        ));
     }
 
     // Tambah produk ke keranjang
@@ -61,15 +71,15 @@ class CartController extends Controller
 
         // Simpan ke cart
         Cart::create([
-            'user_id' => Auth::id(),
-            'session_id' => Auth::check() ? null : Session::getId(),
-            'product_id' => $product->id,
-            'quantity' => $request->quantity,
-            'duration' => $request->duration,
-            'rental_date' => $request->rental_date,
+            'user_id'      => Auth::id(),
+            'session_id'   => Auth::check() ? null : Session::getId(),
+            'product_id'   => $product->id,
+            'quantity'     => $request->quantity,
+            'duration'     => $request->duration,
+            'rental_date'  => $request->rental_date,
             'rental_start' => $rentalStart,
-            'rental_end' => $rentalEnd,
-            'price' => $price,
+            'rental_end'   => $rentalEnd,
+            'price'        => $price,
         ]);
 
         return redirect()->route('cart.index')->with('success', 'Produk berhasil ditambahkan ke keranjang');
@@ -83,7 +93,7 @@ class CartController extends Controller
         ]);
 
         $cartItem = Cart::findOrFail($id);
-        $product = $cartItem->product;
+        $product  = $cartItem->product;
 
         // Cek stok
         if ($product->stock < $request->quantity) {
@@ -106,12 +116,12 @@ class CartController extends Controller
         $cartItem->update(['quantity' => $request->quantity]);
 
         $cartItems = $this->getCartItems();
-        $total = $cartItems->sum('subtotal');
+        $total     = $cartItems->sum('subtotal');
 
         return response()->json([
-            'success' => true,
+            'success'  => true,
             'subtotal' => number_format($cartItem->subtotal, 0, ',', '.'),
-            'total' => number_format($total, 0, ',', '.')
+            'total'    => number_format($total, 0, ',', '.')
         ]);
     }
 
@@ -128,15 +138,15 @@ class CartController extends Controller
     public function checkAvailability(Request $request)
     {
         $request->validate([
-            'product_id' => 'required|exists:products,id',
+            'product_id'  => 'required|exists:products,id',
             'rental_date' => 'required|date',
             'rental_time' => 'required',
-            'duration' => 'required|in:6_hours,12_hours,24_hours,1_5_days',
-            'quantity' => 'required|integer|min:1',
+            'duration'    => 'required|in:6_hours,12_hours,24_hours,1_5_days',
+            'quantity'    => 'required|integer|min:1',
         ]);
 
         $rentalStart = Carbon::parse($request->rental_date . ' ' . $request->rental_time);
-        $rentalEnd = $this->calculateRentalEnd($rentalStart, $request->duration);
+        $rentalEnd   = $this->calculateRentalEnd($rentalStart, $request->duration);
 
         $isAvailable = $this->checkAvailabilityForDate(
             $request->product_id,
@@ -147,61 +157,77 @@ class CartController extends Controller
 
         return response()->json([
             'available' => $isAvailable,
-            'message' => $isAvailable ? 'Produk tersedia' : 'Produk tidak tersedia pada tanggal tersebut'
+            'message'   => $isAvailable ? 'Produk tersedia' : 'Produk tidak tersedia pada tanggal tersebut'
         ]);
     }
 
     // ========================================
-    // VERIFY MEMBER CODE (NEW FEATURE) 🆕
+    // VERIFY MEMBER CODE
     // ========================================
 
-    /**
-     * Verify Member Code
-     */
     public function verifyMemberCode(Request $request)
     {
         $request->validate([
             'member_code' => 'required|string'
         ]);
 
-        // Cari user berdasarkan member code
         $user = User::where('member_code', $request->member_code)->first();
 
         if (!$user) {
+            // Hapus diskon dari session jika kode tidak valid
+            Session::forget('member_discount');
+            Session::forget('member_code');
+            Session::forget('member_user_id');
+
             return response()->json([
                 'success' => false,
                 'message' => 'Kode member tidak valid!'
             ], 404);
         }
 
-        // Get member level info
-        $memberInfo = $user->getMemberLevelInfo();
+        $memberInfo         = $user->getMemberLevelInfo();
+        $discountPercentage = $user->getDiscountPercentage();
+
+        // ✅ Simpan diskon ke Laravel Session agar terbawa ke checkout
+        Session::put('member_discount', $discountPercentage);
+        Session::put('member_code', $user->member_code);
+        Session::put('member_user_id', $user->id);
 
         return response()->json([
             'success' => true,
             'message' => 'Kode member berhasil diverifikasi!',
-            'data' => [
-                'member_code' => $user->member_code,
-                'name' => $user->name,
-                'email' => $user->email,
-                'level' => $user->member_level,
-                'level_name' => $memberInfo['name'],
-                'level_icon' => $memberInfo['icon'],
-                'level_color' => $memberInfo['color'],
-                'total_orders' => $user->total_completed_orders,
-                'benefits' => $memberInfo['benefits'],
-                'discount_percentage' => $user->getDiscountPercentage(),
+            'data'    => [
+                'member_code'         => $user->member_code,
+                'name'                => $user->name,
+                'email'               => $user->email,
+                'level'               => $user->member_level,
+                'level_name'          => 'Member ' . $memberInfo['name'],
+                'level_icon'          => $memberInfo['icon'],
+                'level_color'         => $memberInfo['color'],
+                'total_orders'        => $user->total_completed_orders,
+                'benefits'            => $memberInfo['benefits'],
+                'discount_percentage' => $discountPercentage,
             ]
         ]);
+    }
+
+    // ========================================
+    // HAPUS DISKON MEMBER (saat user hapus kode)
+    // ========================================
+
+    public function removeMemberDiscount()
+    {
+        Session::forget('member_discount');
+        Session::forget('member_code');
+        Session::forget('member_user_id');
+
+        return response()->json(['success' => true]);
     }
 
     // ========================================
     // HELPER FUNCTIONS (PRIVATE)
     // ========================================
 
-    /**
-     * Ambil cart items
-     */
     private function getCartItems()
     {
         if (Auth::check()) {
@@ -211,28 +237,21 @@ class CartController extends Controller
         }
     }
 
-    /**
-     * Hitung waktu selesai sewa
-     */
     private function calculateRentalEnd($start, $duration)
     {
         return match($duration) {
-            '6_hours' => $start->copy()->addHours(6),
+            '6_hours'  => $start->copy()->addHours(6),
             '12_hours' => $start->copy()->addHours(12),
             '24_hours' => $start->copy()->addHours(24),
             '1_5_days' => $start->copy()->addHours(36),
-            default => $start
+            default    => $start
         };
     }
 
-    /**
-     * Cek ketersediaan produk di tanggal tertentu
-     */
     private function checkAvailabilityForDate($productId, $rentalStart, $rentalEnd, $quantity, $excludeCartId = null)
     {
         $product = Product::findOrFail($productId);
 
-        // Hitung berapa produk yang sudah di-booking di cart
         $bookedInCart = Cart::where('product_id', $productId)
             ->when($excludeCartId, function($q) use ($excludeCartId) {
                 $q->where('id', '!=', $excludeCartId);
@@ -247,7 +266,6 @@ class CartController extends Controller
             })
             ->sum('quantity');
 
-        // Hitung berapa produk yang sudah di-booking di orders
         $bookedInOrders = OrderItem::whereHas('order', function($q) {
                 $q->whereIn('status', ['pending', 'confirmed', 'processing']);
             })
@@ -262,7 +280,7 @@ class CartController extends Controller
             })
             ->sum('quantity');
 
-        $totalBooked = $bookedInCart + $bookedInOrders;
+        $totalBooked    = $bookedInCart + $bookedInOrders;
         $availableStock = $product->stock - $totalBooked;
 
         return $availableStock >= $quantity;

@@ -36,12 +36,18 @@ class Order extends Model
     }
 
     // Method untuk generate order number otomatis
+    // Format: ORD-YYYYMMDDHHmm-XXX
+    // Contoh: ORD-202604221121-001
     public static function generateOrderNumber()
     {
-        $date = now()->format('Ymd');
-        $lastOrder = self::whereDate('created_at', today())->latest()->first();
-        $number = $lastOrder ? intval(substr($lastOrder->order_number, -4)) + 1 : 1;
+        // Tanggal + jam + menit saat order dibuat (realtime)
+        $datetime = now()->format('YmdHi');
 
-        return 'ORD-' . $date . '-' . str_pad($number, 4, '0', STR_PAD_LEFT);
+        // Hitung urutan order di menit yang sama (antisipasi order bersamaan)
+        $prefix    = 'ORD-' . $datetime;
+        $lastOrder = self::where('order_number', 'like', $prefix . '-%')->latest()->first();
+        $number    = $lastOrder ? intval(substr($lastOrder->order_number, -3)) + 1 : 1;
+
+        return $prefix . '-' . str_pad($number, 3, '0', STR_PAD_LEFT);
     }
 }

@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\Order;
+use App\Models\Product;
 use Illuminate\Http\Request;
 
 class OrderController extends Controller
@@ -13,25 +14,22 @@ class OrderController extends Controller
     {
         $query = Order::with(['user', 'payment', 'orderItems']);
 
-        // Filter berdasarkan status
         if ($request->has('status') && $request->status != '') {
             $query->where('status', $request->status);
         }
 
-        // Filter berdasarkan payment status
         if ($request->has('payment_status') && $request->payment_status != '') {
-            $query->whereHas('payment', function($q) use ($request) {
+            $query->whereHas('payment', function ($q) use ($request) {
                 $q->where('status', $request->payment_status);
             });
         }
 
-        // Search berdasarkan order number atau nama user
         if ($request->has('search') && $request->search != '') {
-            $query->where(function($q) use ($request) {
+            $query->where(function ($q) use ($request) {
                 $q->where('order_number', 'like', '%' . $request->search . '%')
-                  ->orWhereHas('user', function($q2) use ($request) {
-                      $q2->where('name', 'like', '%' . $request->search . '%');
-                  });
+                    ->orWhereHas('user', function ($q2) use ($request) {
+                        $q2->where('name', 'like', '%' . $request->search . '%');
+                    });
             });
         }
 
@@ -47,28 +45,64 @@ class OrderController extends Controller
         return view('admin.orders.show', compact('order'));
     }
 
-   // Update status pesanan
-public function updateStatus(Request $request, Order $order)
-{
-    $request->validate([
-        'status' => 'required|in:pending,confirmed,processing,completed,cancelled',
-    ]);
+    // Update status pesanan
+    public function updateStatus(Request $request, Order $order)
+    {
+        $request->validate([
+            'status' => 'required|in:pending,confirmed,processing,completed,cancelled',
+        ]);
 
-    $oldStatus = $order->status;
-    $newStatus = $request->status;
+        $oldStatus = $order->status;
+        $newStatus = $request->status;
 
-    $order->update([
-        'status' => $newStatus
-    ]);
+        // ✅ Jika order di-CANCEL → kembalikan stok
+        if ($newStatus === 'cancelled' && $oldStatus !== 'cancelled') {
+            foreach ($order->orderItems as $item) {
+                $product = Product::find($item->product_id);
+                if ($product) {
+                    $product->increment('stock', $item->quantity);
 
-    // Jika status berubah menjadi 'completed', update member level user
-    if ($newStatus == 'completed' && $oldStatus != 'completed') {
-        $order->user->updateMemberLevel();
+                    // ✅ Set is_available = true karena stok sudah kembali
+                    if ($product->stock > 0 && !$product->is_available) {
+                        $product->update(['is_available' => true]);
+                    }
+                }
+            }
+        }
+
+        // ✅ Jika order di-RESTORE dari cancelled → kurangi stok kembali
+        if ($oldStatus === 'cancelled' && $newStatus !== 'cancelled') {
+            foreach ($order->orderItems as $item) {
+                $product = Product::find($item->product_id);
+                if ($product) {
+                    // Cek stok cukup sebelum restore
+                    if ($product->stock < $item->quantity) {
+                        return redirect()->back()
+                            ->with('error', "Stok {$product->name} tidak mencukupi untuk restore pesanan ini. Stok tersisa: {$product->stock} unit.");
+                    }
+
+                    $product->decrement('stock', $item->quantity);
+
+                    if ($product->stock <= 0) {
+                        $product->update([
+                            'stock'        => 0,
+                            'is_available' => false,
+                        ]);
+                    }
+                }
+            }
+        }
+
+        $order->update(['status' => $newStatus]);
+
+        // ✅ Update member level jika completed
+        if ($newStatus == 'completed' && $oldStatus != 'completed') {
+            $order->user->updateMemberLevel();
+        }
+
+        return redirect()->back()
+            ->with('success', 'Status pesanan berhasil diupdate');
     }
-
-    return redirect()->back()
-        ->with('success', 'Status pesanan berhasil diupdate');
-}
 
     // Konfirmasi pembayaran
     public function confirmPayment(Request $request, Order $order)
@@ -86,11 +120,10 @@ public function updateStatus(Request $request, Order $order)
         }
 
         $payment->update([
-            'status' => 'paid',
+            'status'  => 'paid',
             'paid_at' => now(),
         ]);
 
-        // Update status order menjadi confirmed
         if ($order->status == 'pending') {
             $order->update(['status' => 'confirmed']);
         }

@@ -103,6 +103,36 @@
         font-weight: 700;
         color: var(--primary-red);
     }
+
+    .discount-row {
+        display: flex;
+        justify-content: space-between;
+        padding: 0.5rem 0;
+        color: #16a34a;
+        font-weight: 600;
+    }
+
+    .discount-badge {
+        display: inline-block;
+        background: #dcfce7;
+        color: #16a34a;
+        border-radius: 8px;
+        padding: 0.15rem 0.6rem;
+        font-size: 0.8rem;
+        font-weight: 700;
+        margin-left: 0.4rem;
+    }
+
+    .member-info-banner {
+        background: linear-gradient(135deg, #FEF3C7 0%, #FDE68A 100%);
+        border-left: 4px solid #CD7F32;
+        border-radius: 10px;
+        padding: 1rem 1.2rem;
+        margin-bottom: 1.5rem;
+        display: flex;
+        align-items: center;
+        gap: 0.8rem;
+    }
 </style>
 @endsection
 
@@ -119,6 +149,20 @@
     <div class="row">
         <!-- Order Details -->
         <div class="col-lg-8">
+
+            {{-- ✅ Banner diskon member jika ada --}}
+            @if($memberDiscount > 0)
+            <div class="member-info-banner">
+                <i class="fas fa-star" style="font-size: 1.5rem; color: #CD7F32;"></i>
+                <div>
+                    <strong>Diskon Member {{ $memberDiscount }}% aktif!</strong>
+                    <span class="text-muted" style="font-size:0.85rem;"> — Kode: <code>{{ $memberCode }}</code></span>
+                    <br>
+                    <small class="text-muted">Anda hemat <strong style="color:#16a34a;">Rp {{ number_format($discountAmount, 0, ',', '.') }}</strong> dari diskon member</small>
+                </div>
+            </div>
+            @endif
+
             <!-- User Info -->
             <div class="checkout-card">
                 <h5><i class="fas fa-user"></i> Informasi Pemesan</h5>
@@ -209,7 +253,9 @@
                     <div>
                         <strong><i class="fas fa-check-circle"></i> Bayar Lunas</strong>
                         <p class="mb-0 text-muted small">Bayar penuh saat ini</p>
-                        <p class="mb-0 text-success"><strong id="fullPaymentAmount">Rp {{ number_format($total, 0, ',', '.') }}</strong></p>
+                        <p class="mb-0 text-success">
+                            <strong id="fullPaymentAmount">Rp {{ number_format($total, 0, ',', '.') }}</strong>
+                        </p>
                     </div>
                 </label>
 
@@ -222,7 +268,8 @@
                             <strong>DP: <span id="dpAmount">Rp {{ number_format($total * 0.3, 0, ',', '.') }}</span></strong>
                         </p>
                         <p class="mb-0 text-muted small">
-                            Sisa: <span id="remainingAmount">Rp {{ number_format($total * 0.7, 0, ',', '.') }}</span> (bayar saat ambil barang)
+                            Sisa: <span id="remainingAmount">Rp {{ number_format($total * 0.7, 0, ',', '.') }}</span>
+                            (bayar saat ambil barang)
                         </p>
                     </div>
                 </label>
@@ -240,19 +287,33 @@
             <div class="checkout-card" style="position: sticky; top: 100px;">
                 <h5><i class="fas fa-receipt"></i> Ringkasan Pembayaran</h5>
 
-               <div class="summary-box">
+                <div class="summary-box">
                     <div class="summary-row">
                         <span>Subtotal ({{ $cartItems->count() }} item)</span>
-                        <span id="subtotalDisplay">Rp {{ number_format($total, 0, ',', '.') }}</span>
+                        <span>Rp {{ number_format($subtotal, 0, ',', '.') }}</span>
                     </div>
+
+                    {{-- ✅ Tampilkan baris diskon jika ada --}}
+                    @if($memberDiscount > 0)
+                    <div class="discount-row">
+                        <span>
+                            Diskon Member
+                            <span class="discount-badge">{{ $memberDiscount }}%</span>
+                        </span>
+                        <span>- Rp {{ number_format($discountAmount, 0, ',', '.') }}</span>
+                    </div>
+                    @endif
+
                     <div class="summary-row">
                         <span>Tipe Pembayaran</span>
                         <span id="paymentTypeDisplay">Bayar Lunas</span>
                     </div>
+
                     <div class="summary-row total">
                         <span>Yang Harus Dibayar</span>
                         <span id="totalDisplay">Rp {{ number_format($total, 0, ',', '.') }}</span>
                     </div>
+
                     <div id="remainingInfo" style="display: none; margin-top: 1rem; padding-top: 1rem; border-top: 1px solid rgba(0,0,0,0.1);">
                         <small class="text-muted">
                             <i class="fas fa-info-circle"></i>
@@ -260,6 +321,7 @@
                         </small>
                     </div>
                 </div>
+
                 <button type="submit" class="btn btn-primary-custom w-100 btn-lg mt-3">
                     <i class="fas fa-check-circle"></i> Konfirmasi Pesanan
                 </button>
@@ -282,10 +344,12 @@
 
 @section('scripts')
 <script>
+// ✅ Total setelah diskon dari server (sudah benar)
+const baseTotal = {{ $total }};
+
 // Auto select payment method on click
 document.querySelectorAll('.payment-method').forEach(element => {
     element.addEventListener('click', function() {
-        // Remove selected from all in same group
         const radio = this.querySelector('input[type="radio"]');
         const groupName = radio.name;
 
@@ -296,7 +360,6 @@ document.querySelectorAll('.payment-method').forEach(element => {
         this.classList.add('selected');
         radio.checked = true;
 
-        // Update summary if payment_type changed
         if (groupName === 'payment_type') {
             updatePaymentSummary();
         }
@@ -304,21 +367,26 @@ document.querySelectorAll('.payment-method').forEach(element => {
 });
 
 function updatePaymentSummary() {
-    const total = {{ $total }};
     const paymentType = document.querySelector('input[name="payment_type"]:checked').value;
 
     if (paymentType === 'dp') {
-        const dp = total * 0.3;
-        const remaining = total * 0.7;
+        const dp        = baseTotal * 0.3;
+        const remaining = baseTotal * 0.7;
 
-        document.getElementById('paymentTypeDisplay').textContent = 'DP 30%';
-        document.getElementById('totalDisplay').textContent = 'Rp ' + formatNumber(dp);
-        document.getElementById('remainingDisplay').textContent = 'Rp ' + formatNumber(remaining);
-        document.getElementById('remainingInfo').style.display = 'block';
+        document.getElementById('paymentTypeDisplay').textContent      = 'DP 30%';
+        document.getElementById('totalDisplay').textContent            = 'Rp ' + formatNumber(dp);
+        document.getElementById('remainingDisplay').textContent        = 'Rp ' + formatNumber(remaining);
+        document.getElementById('remainingInfo').style.display         = 'block';
+
+        // Update label di tipe pembayaran juga
+        document.getElementById('dpAmount').textContent       = 'Rp ' + formatNumber(dp);
+        document.getElementById('remainingAmount').textContent = 'Rp ' + formatNumber(remaining);
     } else {
         document.getElementById('paymentTypeDisplay').textContent = 'Bayar Lunas';
-        document.getElementById('totalDisplay').textContent = 'Rp ' + formatNumber(total);
-        document.getElementById('remainingInfo').style.display = 'none';
+        document.getElementById('totalDisplay').textContent       = 'Rp ' + formatNumber(baseTotal);
+        document.getElementById('remainingInfo').style.display    = 'none';
+
+        document.getElementById('fullPaymentAmount').textContent  = 'Rp ' + formatNumber(baseTotal);
     }
 }
 
@@ -326,7 +394,6 @@ function formatNumber(num) {
     return Math.round(num).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ".");
 }
 
-// Initialize on page load
 document.addEventListener('DOMContentLoaded', function() {
     updatePaymentSummary();
 });

@@ -9,24 +9,25 @@ class Product extends Model
 {
     use HasFactory;
 
-    protected $fillable = [
-        'category_id',
-        'name',
-        'slug',
-        'description',
-        'specifications',
-        'image',
-        'stock',
-        'price_6_hours',
-        'price_12_hours',
-        'price_24_hours',
-        'price_1_5_days',
-        'is_available'
-    ];
+protected $fillable = [
+    'category_id',
+    'name',
+    'slug',
+    'description',
+    'image',
+    'specifications',
+    'price_6_hours',
+    'price_12_hours',
+    'price_24_hours',
+    'price_1_5_days',
+    'stock',
+    'is_available'
+];
 
-    protected $casts = [
-        'is_available' => 'boolean',
-    ];
+protected $casts = [
+    'specifications' => 'array',
+    'is_available' => 'boolean',
+];
 
     /**
      * ACCESSOR

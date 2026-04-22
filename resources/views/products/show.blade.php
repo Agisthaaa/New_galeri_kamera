@@ -112,7 +112,6 @@
         margin-bottom: 0.5rem;
     }
 
-    /* Kalender Ketersediaan */
     .availability-calendar {
         background: var(--white);
         border: 1px solid var(--light-gray);
@@ -258,21 +257,11 @@
         display: inline-block;
     }
 
-    .legend-item .dot.available {
-        background: #10B981;
-    }
+    .legend-item .dot.available { background: #10B981; }
+    .legend-item .dot.limited   { background: #F59E0B; }
+    .legend-item .dot.booked    { background: #DC2626; }
 
-    .legend-item .dot.limited {
-        background: #F59E0B;
-    }
-
-    .legend-item .dot.booked {
-        background: #DC2626;
-    }
-
-    .related-products {
-        margin-top: 4rem;
-    }
+    .related-products { margin-top: 4rem; }
 
     .related-products h4 {
         font-size: 1.8rem;
@@ -321,6 +310,34 @@
 @endsection
 
 @section('content')
+
+{{--
+    ✅ FALLBACK AMAN:
+    Jika ProductController sudah diupdate → $availableStockToday sudah dikirim dari controller.
+    Jika ProductController belum diupdate → hitung di sini agar tidak error.
+--}}
+@php
+    if (!isset($availableStockToday)) {
+        $todayStart = \Carbon\Carbon::now()->startOfDay();
+        $todayEnd   = \Carbon\Carbon::now()->endOfDay();
+
+        $bookedToday = \App\Models\OrderItem::where('product_id', $product->id)
+            ->whereHas('order', function ($q) {
+                $q->whereIn('status', ['pending', 'confirmed', 'processing']);
+            })
+            ->where('rental_start', '<=', $todayEnd)
+            ->where('rental_end',   '>=', $todayStart)
+            ->sum('quantity');
+
+        $availableStockToday = max(0, $product->stock - $bookedToday);
+    }
+
+    // Pastikan $bookings juga ada (fallback jika controller lama)
+    if (!isset($bookings)) {
+        $bookings = [];
+    }
+@endphp
+
 <!-- Breadcrumb -->
 <nav aria-label="breadcrumb" class="mb-4">
     <ol class="breadcrumb">
@@ -350,20 +367,22 @@
             </span>
             <h1 class="product-detail-title">{{ $product->name }}</h1>
 
+            {{-- ✅ Badge pakai $availableStockToday = stok tersedia hari ini (real-time) --}}
             <div class="mb-3">
-                @if($product->stock > 2)
+                @if($availableStockToday > 2)
                     <span class="badge bg-success">
-                        <i class="fas fa-check-circle"></i> Tersedia ({{ $product->stock }} unit)
+                        <i class="fas fa-check-circle"></i> Tersedia ({{ $availableStockToday }} unit)
                     </span>
-                @elseif($product->stock > 0)
+                @elseif($availableStockToday > 0)
                     <span class="badge bg-warning text-dark">
-                        <i class="fas fa-exclamation-circle"></i> Stok Terbatas ({{ $product->stock }} unit)
+                        <i class="fas fa-exclamation-circle"></i> Stok Terbatas ({{ $availableStockToday }} unit)
                     </span>
                 @else
                     <span class="badge bg-danger">
-                        <i class="fas fa-times-circle"></i> Stok Habis
+                        <i class="fas fa-times-circle"></i> Tidak Tersedia Hari Ini
                     </span>
                 @endif
+                <small class="text-muted ms-2">Stok fisik: {{ $product->stock }} unit</small>
             </div>
 
             <h5 class="mt-4 mb-3">Deskripsi Produk</h5>
@@ -427,7 +446,7 @@
                     <label class="form-label">Durasi Sewa <span class="text-danger">*</span></label>
                     <select name="duration" class="form-select" required id="durationSelect">
                         <option value="">Pilih Durasi</option>
-                        <option value="6_hours" data-price="{{ $product->price_6_hours }}">6 Jam - Rp {{ number_format($product->price_6_hours, 0, ',', '.') }}</option>
+                        <option value="6_hours"  data-price="{{ $product->price_6_hours }}">6 Jam - Rp {{ number_format($product->price_6_hours, 0, ',', '.') }}</option>
                         <option value="12_hours" data-price="{{ $product->price_12_hours }}">12 Jam - Rp {{ number_format($product->price_12_hours, 0, ',', '.') }}</option>
                         <option value="24_hours" data-price="{{ $product->price_24_hours }}">24 Jam - Rp {{ number_format($product->price_24_hours, 0, ',', '.') }}</option>
                         <option value="1_5_days" data-price="{{ $product->price_1_5_days }}">1.5 Hari - Rp {{ number_format($product->price_1_5_days, 0, ',', '.') }}</option>
@@ -446,20 +465,24 @@
 
                 <div class="form-group">
                     <label class="form-label">Jumlah <span class="text-danger">*</span></label>
-                    <input type="number" name="quantity" class="form-control" value="1" min="1" max="{{ $product->stock }}" required id="quantityInput">
-                    <small class="text-muted">Maksimal: <span id="maxStock">{{ $product->stock }}</span> unit</small>
+                    <input type="number" name="quantity" class="form-control" value="1"
+                        min="1" max="{{ $availableStockToday }}" required id="quantityInput">
+                    <small class="text-muted">
+                        Tersedia hari ini: <span id="maxStock">{{ $availableStockToday }}</span> unit
+                        (stok fisik: {{ $product->stock }} unit)
+                    </small>
                 </div>
 
                 <!-- Availability Status -->
                 <div id="availabilityStatus" class="alert" style="display: none;"></div>
 
-                @if($product->stock > 0)
+                @if($availableStockToday > 0)
                     <button type="submit" class="btn btn-primary-custom w-100 btn-lg" id="addToCartBtn">
                         <i class="fas fa-cart-plus"></i> Tambah ke Keranjang
                     </button>
                 @else
                     <button type="button" class="btn btn-secondary w-100 btn-lg" disabled>
-                        <i class="fas fa-times-circle"></i> Stok Habis
+                        <i class="fas fa-times-circle"></i> Tidak Tersedia Hari Ini
                     </button>
                 @endif
             </form>
@@ -503,24 +526,21 @@
 
 @section('scripts')
 <script>
-// Data bookings dari backend
 const bookingsData = @json($bookings);
 const productStock = {{ $product->stock }};
-const productId = {{ $product->id }};
+const productId    = {{ $product->id }};
 
-// Current month untuk kalender
 let currentMonth = new Date();
 
-// Render kalender
 function renderCalendar() {
-    const year = currentMonth.getFullYear();
+    const year  = currentMonth.getFullYear();
     const month = currentMonth.getMonth();
 
     const firstDay = new Date(year, month, 1);
-    const lastDay = new Date(year, month + 1, 0);
+    const lastDay  = new Date(year, month + 1, 0);
 
-    const monthNames = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
-                        'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
+    const monthNames = ['Januari','Februari','Maret','April','Mei','Juni',
+                        'Juli','Agustus','September','Oktober','November','Desember'];
 
     let html = `
         <div class="calendar-header">
@@ -551,10 +571,9 @@ function renderCalendar() {
     today.setHours(0, 0, 0, 0);
 
     for (let day = 1; day <= lastDay.getDate(); day++) {
-        const date = new Date(year, month, day);
-        // PERBAIKAN: Format tanggal dengan leading zero
+        const date    = new Date(year, month, day);
         const dateKey = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-        const isPast = date < today;
+        const isPast  = date < today;
 
         let className = 'calendar-date';
         let stockInfo = '';
@@ -565,26 +584,27 @@ function renderCalendar() {
         } else {
             if (bookingsData[dateKey]) {
                 const booked = bookingsData[dateKey].booked_quantity;
-                available = productStock - booked;
+                available    = productStock - booked;
 
                 if (available <= 0) {
                     className += ' booked';
-                    stockInfo = 'Penuh';
+                    stockInfo  = 'Penuh';
                 } else if (available <= 2) {
                     className += ' limited';
-                    stockInfo = `${available} unit`;
+                    stockInfo  = `${available} unit`;
                 } else {
                     className += ' available';
-                    stockInfo = `${available} unit`;
+                    stockInfo  = `${available} unit`;
                 }
             } else {
                 className += ' available';
-                stockInfo = `${productStock} unit`;
+                stockInfo  = `${productStock} unit`;
             }
         }
 
         html += `
-            <div class="${className}" data-date="${dateKey}" data-available="${available}" onclick="selectDate('${dateKey}', ${available})">
+            <div class="${className}" data-date="${dateKey}" data-available="${available}"
+                 onclick="selectDate('${dateKey}', ${available})">
                 <span class="date-number">${day}</span>
                 ${stockInfo ? `<span class="stock-info">${stockInfo}</span>` : ''}
             </div>
@@ -592,24 +612,24 @@ function renderCalendar() {
     }
 
     html += '</div>';
-
     document.getElementById('availability-calendar').innerHTML = html;
 }
 
-// PERBAIKAN: Select date dari kalender
 function selectDate(dateKey, available) {
-    document.querySelectorAll('.calendar-date').forEach(el => {
-        el.classList.remove('selected');
-    });
+    document.querySelectorAll('.calendar-date').forEach(el => el.classList.remove('selected'));
 
     const dateEl = document.querySelector(`[data-date="${dateKey}"]`);
     if (dateEl && !dateEl.classList.contains('disabled') && !dateEl.classList.contains('booked')) {
         dateEl.classList.add('selected');
 
-        // Auto fill form - dateKey sudah format YYYY-MM-DD yang benar
-        document.getElementById('rentalDate').value = dateKey;
+        document.getElementById('rentalDate').value     = dateKey;
         document.getElementById('maxStock').textContent = available;
-        document.getElementById('quantityInput').max = available;
+        document.getElementById('quantityInput').max    = available;
+
+        const qtyInput = document.getElementById('quantityInput');
+        if (parseInt(qtyInput.value) > available) {
+            qtyInput.value = available > 0 ? 1 : 0;
+        }
 
         checkAvailability();
     }
@@ -626,7 +646,7 @@ function nextMonth() {
 }
 
 function checkAvailability() {
-    const date = document.getElementById('rentalDate').value;
+    const date     = document.getElementById('rentalDate').value;
     const quantity = document.getElementById('quantityInput').value;
 
     if (!date || !quantity) return;
@@ -639,14 +659,14 @@ function checkAvailability() {
         },
         body: JSON.stringify({
             product_id: productId,
-            date: date,
-            quantity: parseInt(quantity)
+            date:       date,
+            quantity:   parseInt(quantity)
         })
     })
     .then(response => response.json())
     .then(data => {
         const statusDiv = document.getElementById('availabilityStatus');
-        const addBtn = document.getElementById('addToCartBtn');
+        const addBtn    = document.getElementById('addToCartBtn');
 
         statusDiv.style.display = 'block';
 
@@ -665,14 +685,14 @@ function checkAvailability() {
     });
 }
 
-document.addEventListener('DOMContentLoaded', function() {
+document.addEventListener('DOMContentLoaded', function () {
     renderCalendar();
 
-    const rentalDate = document.getElementById('rentalDate');
+    const rentalDate    = document.getElementById('rentalDate');
     const quantityInput = document.getElementById('quantityInput');
 
-    if (rentalDate) rentalDate.addEventListener('change', checkAvailability);
-    if (quantityInput) quantityInput.addEventListener('input', checkAvailability);
+    if (rentalDate)     rentalDate.addEventListener('change', checkAvailability);
+    if (quantityInput)  quantityInput.addEventListener('input', checkAvailability);
 });
 </script>
 @endsection

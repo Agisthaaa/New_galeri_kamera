@@ -56,6 +56,14 @@
         margin-top: 0.5rem;
     }
 
+    .cart-item-price-original {
+        color: var(--medium-gray);
+        font-size: 1rem;
+        font-weight: 400;
+        text-decoration: line-through;
+        margin-top: 0.3rem;
+    }
+
     .cart-item-actions {
         display: flex;
         flex-direction: column;
@@ -124,6 +132,26 @@
         font-size: 1.3rem;
         font-weight: 700;
         color: var(--primary-red);
+    }
+
+    .discount-row {
+        display: flex;
+        justify-content: space-between;
+        padding: 0.8rem 0;
+        border-bottom: 1px solid rgba(0,0,0,0.1);
+        color: #16a34a;
+        font-weight: 600;
+    }
+
+    .discount-badge {
+        display: inline-block;
+        background: #dcfce7;
+        color: #16a34a;
+        border-radius: 8px;
+        padding: 0.2rem 0.7rem;
+        font-size: 0.85rem;
+        font-weight: 700;
+        margin-left: 0.5rem;
     }
 
     .empty-cart {
@@ -244,20 +272,32 @@
                         <i class="fas fa-arrow-right mx-2"></i>
                         {{ \Carbon\Carbon::parse($item->rental_end)->format('d M Y H:i') }}
                     </p>
-                    <p class="cart-item-price">
+
+                    {{-- Harga original (muncul jika ada diskon) --}}
+                    <p class="cart-item-price-original item-price-original"
+                       data-original="{{ $item->subtotal }}"
+                       @if($memberDiscount == 0) style="display: none;" @endif>
                         Rp {{ number_format($item->subtotal, 0, ',', '.') }}
+                    </p>
+
+                    {{-- Harga setelah diskon (atau harga normal) --}}
+                    <p class="cart-item-price item-price-display"
+                       data-original="{{ $item->subtotal }}">
+                        @if($memberDiscount > 0)
+                            Rp {{ number_format($item->subtotal * (1 - $memberDiscount / 100), 0, ',', '.') }}
+                        @else
+                            Rp {{ number_format($item->subtotal, 0, ',', '.') }}
+                        @endif
                     </p>
                 </div>
 
                 <div class="cart-item-actions">
-                    <!-- Quantity Control -->
                     <div class="quantity-control">
                         <button type="button" onclick="updateQuantity({{ $item->id }}, {{ $item->quantity - 1 }})">-</button>
                         <input type="number" value="{{ $item->quantity }}" readonly>
                         <button type="button" onclick="updateQuantity({{ $item->id }}, {{ $item->quantity + 1 }})">+</button>
                     </div>
 
-                    <!-- Remove Button -->
                     <form action="{{ route('cart.remove', $item->id) }}" method="POST" onsubmit="return confirm('Hapus item ini dari keranjang?')">
                         @csrf
                         @method('DELETE')
@@ -270,7 +310,7 @@
             @endforeach
         </div>
 
-        <!-- Member Code Verification (BARU) 🆕 -->
+        <!-- Member Code Verification -->
         <div class="member-code-card">
             <h5><i class="fas fa-id-card"></i> Punya Kartu Member?</h5>
             <p class="text-muted mb-3" style="font-size: 0.9rem;">
@@ -282,14 +322,21 @@
                        class="form-control form-control-lg"
                        id="memberCodeInput"
                        placeholder="Contoh: MBR-BRO-0001"
+                       value="{{ $memberCode }}"
                        style="text-transform: uppercase;">
                 <button class="btn btn-primary" type="button" id="verifyMemberBtn">
                     <i class="fas fa-check-circle"></i> Verifikasi
                 </button>
+                {{-- ✅ Tombol hapus diskon jika sudah aktif --}}
+                @if($memberDiscount > 0)
+                <button class="btn btn-outline-danger" type="button" id="removeMemberBtn">
+                    <i class="fas fa-times"></i> Hapus
+                </button>
+                @endif
             </div>
 
-            <!-- Member Info (Hidden by default) -->
-            <div id="memberInfo" style="display: none;">
+            <!-- Member Info (Hidden by default, tampil jika ada diskon dari session) -->
+            <div id="memberInfo" @if($memberDiscount == 0) style="display: none;" @endif>
                 <div class="member-info-box" id="memberInfoBox">
                     <div class="member-header">
                         <i id="memberIcon"></i>
@@ -332,15 +379,32 @@
 
             <div class="summary-item">
                 <span>Subtotal</span>
-                <span>Rp {{ number_format($total, 0, ',', '.') }}</span>
+                <span id="summarySubtotal">Rp {{ number_format($total, 0, ',', '.') }}</span>
+            </div>
+
+            {{-- ✅ Diskon dari server (session Laravel) --}}
+            <div class="discount-row" id="discountRow"
+                 @if($memberDiscount == 0) style="display: none;" @endif>
+                <span>
+                    Diskon Member
+                    <span class="discount-badge" id="discountBadge">{{ $memberDiscount > 0 ? $memberDiscount . '%' : '' }}</span>
+                </span>
+                <span id="discountAmount">
+                    @if($memberDiscount > 0)
+                        - Rp {{ number_format($discountAmount, 0, ',', '.') }}
+                    @else
+                        - Rp 0
+                    @endif
+                </span>
             </div>
 
             <div class="summary-item">
                 <span>Total</span>
-                <span>Rp {{ number_format($total, 0, ',', '.') }}</span>
+                <span id="summaryTotal">Rp {{ number_format($totalAfterDiscount, 0, ',', '.') }}</span>
             </div>
 
-            <a href="{{ route('checkout.index') }}" class="btn btn-primary-custom w-100 btn-lg mt-3">
+            <a href="{{ route('checkout.index') }}" class="btn btn-primary-custom w-100 btn-lg mt-3" id="checkoutBtn"
+               data-base-total="{{ $total }}">
                 <i class="fas fa-credit-card"></i> Lanjut ke Checkout
             </a>
 
@@ -355,7 +419,16 @@
 
 @section('scripts')
 <script>
-// Update Quantity
+// ============================================================
+// FORMAT ANGKA ke Rupiah
+// ============================================================
+function formatRupiah(number) {
+    return 'Rp ' + Math.round(number).toLocaleString('id-ID');
+}
+
+// ============================================================
+// UPDATE QUANTITY
+// ============================================================
 function updateQuantity(cartId, newQuantity) {
     if (newQuantity < 1) {
         alert('Jumlah minimal adalah 1');
@@ -384,105 +457,173 @@ function updateQuantity(cartId, newQuantity) {
     });
 }
 
-// Verify Member Code (BARU) 🆕
+// ============================================================
+// APPLY DISKON KE SEMUA ITEM & SUMMARY
+// ============================================================
+function applyDiscount(discountPercentage) {
+    const discountDecimal = discountPercentage / 100;
+
+    let totalOriginal = 0;
+    document.querySelectorAll('.item-price-display').forEach(function(el) {
+        const original = parseFloat(el.getAttribute('data-original'));
+        totalOriginal += original;
+    });
+
+    if (discountPercentage > 0) {
+        document.querySelectorAll('.item-price-display').forEach(function(el) {
+            const original   = parseFloat(el.getAttribute('data-original'));
+            const discounted = original * (1 - discountDecimal);
+
+            const originalEl = el.previousElementSibling;
+            if (originalEl && originalEl.classList.contains('item-price-original')) {
+                originalEl.style.display = 'block';
+            }
+
+            el.textContent = formatRupiah(discounted);
+        });
+
+        const discountAmount    = totalOriginal * discountDecimal;
+        const totalAfterDiscount = totalOriginal - discountAmount;
+
+        document.getElementById('discountRow').style.display    = 'flex';
+        document.getElementById('discountBadge').textContent    = discountPercentage + '%';
+        document.getElementById('discountAmount').textContent   = '- ' + formatRupiah(discountAmount);
+        document.getElementById('summaryTotal').textContent     = formatRupiah(totalAfterDiscount);
+    } else {
+        resetDiscountUI();
+    }
+}
+
+// ============================================================
+// RESET DISKON (tampilan saja, hapus juga ke server)
+// ============================================================
+function resetDiscountUI() {
+    document.querySelectorAll('.item-price-display').forEach(function(el) {
+        const original = parseFloat(el.getAttribute('data-original'));
+        el.textContent = formatRupiah(original);
+
+        const originalEl = el.previousElementSibling;
+        if (originalEl && originalEl.classList.contains('item-price-original')) {
+            originalEl.style.display = 'none';
+        }
+    });
+
+    const total = parseFloat(document.getElementById('checkoutBtn').getAttribute('data-base-total'));
+    document.getElementById('discountRow').style.display  = 'none';
+    document.getElementById('summaryTotal').textContent   = formatRupiah(total);
+}
+
+// ============================================================
+// VERIFY MEMBER CODE — simpan ke Laravel Session
+// ============================================================
 document.getElementById('verifyMemberBtn').addEventListener('click', function() {
     const memberCode = document.getElementById('memberCodeInput').value.trim().toUpperCase();
-    const btn = this;
+    const btn        = this;
 
     if (!memberCode) {
         showError('Masukkan kode member terlebih dahulu!');
         return;
     }
 
-    // Loading state
-    btn.disabled = true;
-    btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Verifikasi...';
+    btn.disabled    = true;
+    btn.innerHTML   = '<i class="fas fa-spinner fa-spin"></i> Verifikasi...';
 
-    // Hide previous results
-    document.getElementById('memberInfo').style.display = 'none';
+    document.getElementById('memberInfo').style.display  = 'none';
     document.getElementById('memberError').style.display = 'none';
 
-    // AJAX Request
     fetch('/cart/verify-member', {
         method: 'POST',
         headers: {
             'Content-Type': 'application/json',
             'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content
         },
-        body: JSON.stringify({
-            member_code: memberCode
-        })
+        body: JSON.stringify({ member_code: memberCode })
     })
     .then(response => response.json())
     .then(data => {
-        btn.disabled = false;
+        btn.disabled  = false;
         btn.innerHTML = '<i class="fas fa-check-circle"></i> Verifikasi';
 
         if (data.success) {
             showMemberInfo(data.data);
+            // ✅ Diskon sudah disimpan ke Laravel Session oleh server
+            // Kita hanya update tampilan di sini
+            applyDiscount(data.data.discount_percentage);
         } else {
             showError(data.message);
+            resetDiscountUI();
         }
     })
     .catch(error => {
-        btn.disabled = false;
+        btn.disabled  = false;
         btn.innerHTML = '<i class="fas fa-check-circle"></i> Verifikasi';
         showError('Terjadi kesalahan. Silakan coba lagi.');
         console.error('Error:', error);
     });
 });
 
+// ============================================================
+// HAPUS DISKON MEMBER
+// ============================================================
+const removeMemberBtn = document.getElementById('removeMemberBtn');
+if (removeMemberBtn) {
+    removeMemberBtn.addEventListener('click', function() {
+        fetch('/cart/remove-member-discount', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content
+            }
+        })
+        .then(() => {
+            // Reload agar session bersih
+            location.reload();
+        });
+    });
+}
+
 function showMemberInfo(member) {
-    const memberInfo = document.getElementById('memberInfo');
     const memberInfoBox = document.getElementById('memberInfoBox');
 
-    // Set colors based on level
     let bgColor, borderColor;
     if (member.level === 'bronze') {
-        bgColor = '#FEF3C7';
+        bgColor     = '#FEF3C7';
         borderColor = '#CD7F32';
     } else if (member.level === 'silver') {
-        bgColor = '#E5E7EB';
+        bgColor     = '#E5E7EB';
         borderColor = '#C0C0C0';
     } else {
-        bgColor = '#EDE9FE';
+        bgColor     = '#EDE9FE';
         borderColor = '#E5E4E2';
     }
 
     memberInfoBox.style.backgroundColor = bgColor;
-    memberInfoBox.style.borderLeft = `4px solid ${borderColor}`;
+    memberInfoBox.style.borderLeft      = `4px solid ${borderColor}`;
 
-    // Fill data
-    document.getElementById('memberIcon').className = member.level_icon;
-    document.getElementById('memberIcon').style.color = member.level_color;
-    document.getElementById('memberName').textContent = member.name;
-    document.getElementById('memberEmail').textContent = member.email;
-    document.getElementById('memberLevelName').textContent = 'Member ' + member.level_name;
-    document.getElementById('memberOrders').textContent = member.total_orders;
-    document.getElementById('memberDiscount').textContent = member.discount_percentage + '%';
+    document.getElementById('memberIcon').className        = member.level_icon;
+    document.getElementById('memberIcon').style.color     = member.level_color;
+    document.getElementById('memberName').textContent      = member.name;
+    document.getElementById('memberEmail').textContent     = member.email;
+    document.getElementById('memberLevelName').textContent = member.level_name;
+    document.getElementById('memberOrders').textContent    = member.total_orders;
+    document.getElementById('memberDiscount').textContent  = member.discount_percentage + '%';
 
-    // Benefits list
     const benefitsList = document.getElementById('memberBenefits');
     benefitsList.innerHTML = '';
     member.benefits.forEach(benefit => {
-        const li = document.createElement('li');
+        const li       = document.createElement('li');
         li.textContent = benefit;
         benefitsList.appendChild(li);
     });
 
-    // Show info
-    memberInfo.style.display = 'block';
-
-    // Success alert
-    alert('✅ Kode member berhasil diverifikasi!\n\nLevel: ' + member.level_name + '\nDiskon: ' + member.discount_percentage + '%');
+    document.getElementById('memberInfo').style.display = 'block';
 }
 
 function showError(message) {
-    document.getElementById('errorMessage').textContent = message;
-    document.getElementById('memberError').style.display = 'block';
+    document.getElementById('errorMessage').textContent    = message;
+    document.getElementById('memberError').style.display  = 'block';
 }
 
-// Allow Enter key to submit
 document.getElementById('memberCodeInput').addEventListener('keypress', function(e) {
     if (e.key === 'Enter') {
         e.preventDefault();
